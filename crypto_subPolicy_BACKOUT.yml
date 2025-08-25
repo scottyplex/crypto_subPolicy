@@ -1,0 +1,38 @@
+---
+  # This will restore the most recent backed up krb5 file and reset the Crypto Policy to DEFAULT.
+- name: Crypto Sub Policy BACKOUT
+  hosts: VSPM_Crypto_Policy_Change
+
+  vars:
+    crypto_file: '/etc/krb5.conf'
+
+  tasks:
+  - name: "Find all backups for {{ crypto_file }}"
+    ansible.builtin.find:
+      recurse: no
+      path:
+        - "{{ crypto_file | dirname }}"
+      patterns:
+        - '{{ crypto_file | basename }}\..*~'
+      use_regex: true
+    register: find_backup
+
+  - name: Select the latest backup
+    ansible.builtin.set_fact:
+      latest_backup: "{{ (find_backup.files | sort(attribute='mtime') | last).path }}"
+
+  - name: Show the latest backup
+    ansible.builtin.debug:
+      var: latest_backup
+
+  - name: "Restore latest backup of {{ crypto_file }}"
+    ansible.builtin.copy:
+      src: "{{ latest_backup }}"
+      remote_src: true
+      dest: "{{ crypto_file }}"
+
+  - name: Setting System Wide Crypto Sub-Policy
+    ansible.builtin.command: update-crypto-policies --set DEFAULT
+
+  - name: Rebooting
+    ansible.builtin.reboot:

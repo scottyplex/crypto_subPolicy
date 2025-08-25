@@ -1,0 +1,69 @@
+---
+  # This will delete kerberos override lines and add sub policies to eliminate CBC and SHA1 ciphers system wide.
+- name: Crypto Sub Policy
+  hosts: VSPM_Crypto_Policy_Change
+
+  vars:
+    cbc_file: '/etc/crypto-policies/policies/modules/NO-CBC.pmod'
+    hmac_file: '/etc/crypto-policies/policies/modules/NO-HMAC-SHA1.pmod'
+    source_conf: '/etc/crypto-policies/back-ends/krb5.config'
+    crypto_policy: '/etc/krb5.conf.d/crypto-policies'
+    krb5_conf: '/etc/krb5.conf'
+
+  tasks:
+  - name: Setting krb5 crypto-policy variable
+    stat:
+      path: "{{ crypto_policy }}"
+    register: krb5_file
+
+  - name: Deleting permitted_enctypes line
+    ansible.builtin.lineinfile:
+      path: "{{ krb5_conf }}"
+      state: absent
+      regexp: '^.*permitted_enctypes.*$'
+      backup: true
+    when: krb5_file.stat.exists
+
+  - name: Deleting allow_weak_crypto line
+    ansible.builtin.lineinfile:
+      path: "{{ krb5_conf }}"
+      state: absent
+      regexp: '^.*allow_weak_crypto.*$'
+    when: krb5_file.stat.exists
+
+  - name: Configure Kerberos to use System Crypto Policy
+    ansible.builtin.file:
+      src: "{{ source_conf }}"
+      path: "{{ crypto_policy }}"
+      state: link
+
+  - name: Creating NO-CBC.pmod file
+    ansible.builtin.file:
+      path: "{{ cbc_file }}"
+      state: touch
+
+  - name: Creating NO-HMAC-SHA1.pmod file
+    ansible.builtin.file:
+      path: "{{ hmac_file }}"
+      state: touch
+
+  - name: Adding configuration settings to NO-CBC.pmod file
+    ansible.builtin.blockinfile:
+      path: "{{ cbc_file }}"
+      block: | 
+        cipher@tls = -*-CBC
+        cipher = -*-CBC
+        cipher@ssh = -*-CBC
+
+  - name: Adding configuration settings to NO-HMAC-SHA1.pmod file
+    ansible.builtin.blockinfile:
+      path: "{{ hmac_file }}"
+      block: | 
+        mac@ssh = -HMAC-SHA1
+
+  - name: Setting System Wide Crypto Sub-Policy
+    ansible.builtin.command: update-crypto-policies --set DEFAULT:NO-CBC:NO-SHA1:NO-HMAC-SHA1
+
+  - name: Rebooting
+    ansible.builtin.reboot:
+    when: server_reboot | bool
